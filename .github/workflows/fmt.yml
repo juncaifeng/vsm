@@ -1,0 +1,34 @@
+name: fmt
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fmt:
+    name: cargo fmt 并提交
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # 本地不跑格式化：需要格式化时手动触发这个 workflow，由 GitHub 提交结果。
+      - run: cargo fmt --all
+      - run: cargo fmt --all
+        working-directory: client
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "already formatted"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "style: cargo fmt"
+          git push

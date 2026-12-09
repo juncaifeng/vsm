@@ -33,6 +33,7 @@ docs/ARCHITECTURE.md            架构约定
 | push 到 `main`、PR | `ci.yml` | 只做检查：fmt / clippy / test（S 端 ubuntu，C 端 windows） |
 | push tag `v*` | `release.yml` | 正式 GitHub Release + 镜像 `:<tag>` 与 `:latest` |
 | 移动 tag `dev` | `dev.yml` | 覆盖 `dev` 预发布里的同名制品 + 镜像 `:dev` |
+| 手动触发 | `fmt.yml` | 在 GitHub 上跑 `cargo fmt` 并提交（本地不格式化） |
 
 ### 制品
 
@@ -67,6 +68,19 @@ git push -f origin dev
 1. `git show <新 rev>:Cargo.toml`，确认 `[patch.crates-io]` 的 crate 列表。
 2. 把 `client/Cargo.toml` 里所有 `rev` 和 crate 列表一起对齐。URL 与 rev 必须完全一致，否则 cargo 会跳过 patch，或者编译出两份 Rune。
 3. `cargo check`，确认没有 `Patch ... was not used` 警告。
+
+## vsm-poc 验证台
+
+`vsm-poc-windows-x86_64.exe` 三个标签页，分别验中文输入法、十万行表格虚拟滚动、视频播放。
+
+视频默认播公开样片，点播放才开始拉流。换成自己的代理地址：
+
+```sh
+$env:VSM_POC_VIDEO = "http://127.0.0.1:8080/media/abc?token=xxx"
+.\vsm-poc-windows-x86_64.exe
+```
+
+代理必须同源或带 CORS，鉴权参数放 query——Rune 的 media 元素发不了自定义 header。
 
 ## 本地
 
