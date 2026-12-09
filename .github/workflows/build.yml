@@ -36,7 +36,7 @@ jobs:
         with:
           workspaces: "client"
       - name: Build client
-        run: cargo build --release -p vsm-client
+        run: cargo build --release -p vsm-client -p vsm-poc
         working-directory: client
       - name: Collect artifacts
         shell: pwsh
@@ -44,6 +44,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\release\vsm-server.exe dist\vsm-server-windows-x86_64.exe
           Copy-Item client\target\release\vsm-client.exe dist\vsm-client-windows-x86_64.exe
+          Copy-Item client\target\release\vsm-poc.exe dist\vsm-poc-windows-x86_64.exe
           Get-ChildItem dist | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:

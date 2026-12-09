@@ -1,0 +1,11 @@
+[package]
+name = "vsm-poc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "vsm C 端风险点验证台（临时，不进产品 exe）"
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }

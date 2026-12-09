@@ -16,6 +16,7 @@ crates/vsm-core/                共享模型与协议
 crates/vsm-server/              S 端服务
 client/Cargo.toml               C 端 workspace，pin 了 Rune rev 与 [patch.crates-io]
 client/crates/vsm-client/       C 端工作台（Rune）
+client/crates/vsm-poc/          风险点验证台（临时，不进产品 exe）
 Dockerfile                      S 端生产镜像（只构建 vsm-server）
 .github/workflows/              CI
 docs/ARCHITECTURE.md            架构约定
@@ -39,7 +40,8 @@ docs/ARCHITECTURE.md            架构约定
 |---|---|
 | `vsm-client-windows-x86_64.exe` | C 端工作台（Windows） |
 | `vsm-server-windows-x86_64.exe` | S 端，本地测试用 |
-| `SHA256SUMS.txt` | 上面两个 exe 的校验和 |
+| `vsm-poc-windows-x86_64.exe` | 风险点验证台（临时） |
+| `SHA256SUMS.txt` | 上面三个 exe 的校验和 |
 | `ghcr.io/<owner>/vsm-server:<tag>` | S 端生产镜像 |
 
 ### 发版
@@ -73,6 +75,7 @@ git push -f origin dev
 ```sh
 cargo run -p vsm-server                      # S 端，默认 127.0.0.1:8080
 cd client && cargo run -p vsm-client         # C 端窗口
+cd client && cargo run -p vsm-poc            # 风险点验证台
 ```
 
 S 端接口：`GET /healthz`、`GET /api/v1/accounts`、`POST /api/v1/intents`。

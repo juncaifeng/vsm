@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/vsm-client"]
+members = ["crates/vsm-client", "crates/vsm-poc"]
 
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+# 验证台用不到内置语法高亮，关掉默认 feature 少编译一批词法器。
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a", default-features = false }
 vsm-core = { path = "../crates/vsm-core" }
 
 # Rune 要求：依赖里的 [patch] 不会传给下游 workspace，所以必须把它根 Cargo.toml 的
