@@ -82,6 +82,25 @@ $env:VSM_POC_VIDEO = "http://127.0.0.1:8080/media/abc?token=xxx"
 
 代理必须同源或带 CORS，鉴权参数放 query——Rune 的 media 元素发不了自定义 header。
 
+## 媒体代理（视频 POC 联调）
+
+C 端不直连目标站点域名，图片和视频一律经 S 端回源：`GET /api/v1/media?url=<urlencoded>`
+
+- 鉴权放 query：设了 `VSM_MEDIA_TOKEN` 就必须带 `?token=`，不设置则不校验（仅限本地）。
+- 上游白名单：`VSM_MEDIA_ALLOW`，逗号分隔的域名后缀，默认 `commondatastorage.googleapis.com`。
+- 透传 Range，流式转发，不缓冲整个文件；上游状态码原样回传。
+
+本地联调（两个终端，都用 dev 包里下载的 exe）：
+
+```powershell
+# 终端 1：起 S 端
+.\vsm-server-windows-x86_64.exe
+
+# 终端 2：把视频指到代理，再开验证台
+$upstream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+$env:VSM_POC_VIDEO = "http://127.0.0.1:8080/api/v1/media?url=" + [uri]::EscapeDataString($upstream)
+.\vsm-poc-windows-x86_64.exe
+```
 ## 本地
 
 本地只做手动运行验证，不做检查和构建：
@@ -92,4 +111,4 @@ cd client && cargo run -p vsm-client         # C 端窗口
 cd client && cargo run -p vsm-poc            # 风险点验证台
 ```
 
-S 端接口：`GET /healthz`、`GET /api/v1/accounts`、`POST /api/v1/intents`。
+S 端接口：`GET /healthz`、`GET /api/v1/accounts`、`POST /api/v1/intents`、`GET /api/v1/media`。

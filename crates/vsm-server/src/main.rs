@@ -1,6 +1,8 @@
 //! vsm-server：S 端数据中枢骨架。
 //!
-//! 现在只有健康检查、账号列表和意图接收；内核池、同步引擎、权限都还没接。
+//! 现在只有健康检查、账号列表、意图接收和媒体代理；内核池、同步引擎、权限都还没接。
+
+mod media;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -9,12 +11,15 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
-use tracing::info;
+use tracing::{info, warn};
 use vsm_core::{Account, Intent, TaskAck, PROTOCOL_VERSION};
 
-#[derive(Clone, Default)]
-struct AppState {
+#[derive(Clone)]
+pub(crate) struct AppState {
     next_task_id: Arc<AtomicU64>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) media_token: Option<String>,
+    pub(crate) media_allow: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -54,11 +59,30 @@ async fn main() {
     // 本地测试默认只听回环；Docker 镜像里用 VSM_BIND=0.0.0.0:8080 打开。
     let bind = std::env::var("VSM_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
 
+    let media_token = std::env::var("VSM_MEDIA_TOKEN").ok().filter(|s| !s.is_empty());
+    if media_token.is_none() {
+        warn!("VSM_MEDIA_TOKEN 未设置，/api/v1/media 不校验 token，仅限本地验证");
+    }
+    let media_allow = std::env::var("VSM_MEDIA_ALLOW")
+        .unwrap_or_else(|_| "commondatastorage.googleapis.com".to_string())
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+
+    let state = AppState {
+        next_task_id: Arc::new(AtomicU64::new(0)),
+        http: reqwest::Client::new(),
+        media_token,
+        media_allow,
+    };
+
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/accounts", get(list_accounts))
         .route("/api/v1/intents", post(submit_intent))
-        .with_state(AppState::default());
+        .route("/api/v1/media", get(media::handle))
+        .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
