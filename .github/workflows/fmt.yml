@@ -22,6 +22,8 @@ jobs:
       - run: cargo fmt --all
         working-directory: client
       - name: Commit and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if git diff --quiet; then
@@ -32,3 +34,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "style: cargo fmt"
           git push
+          # GITHUB_TOKEN 推送的提交不会触发后续 workflow，所以这里显式派发一次 ci。
+          gh workflow run ci.yml --ref main
