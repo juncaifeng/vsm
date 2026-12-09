@@ -21,8 +21,16 @@ struct State {
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let k = Kit::neutral(true);
 
-    let line_stat = format!("字符 {} · 字节 {}", s.line.text.chars().count(), s.line.text.len());
-    let note_stat = format!("字符 {} · 字节 {}", s.note.text.chars().count(), s.note.text.len());
+    let line_stat = format!(
+        "字符 {} · 字节 {}",
+        s.line.text.chars().count(),
+        s.line.text.len()
+    );
+    let note_stat = format!(
+        "字符 {} · 字节 {}",
+        s.note.text.chars().count(),
+        s.note.text.len()
+    );
     let cleared_stat = format!("已清空 {} 次", s.cleared);
 
     col()
@@ -31,7 +39,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .fill(k.c.page)
         .padding(20.0)
         .gap(10.0)
-        .child(text("vsm-poc · 中文输入法").font(type_::TITLE).color(k.c.text_base))
+        .child(
+            text("vsm-poc · 中文输入法")
+                .font(type_::TITLE)
+                .color(k.c.text_base),
+        )
         .child(text("单行").color(k.c.text_muted))
         .child(
             TextInput::new(&s.line)
@@ -67,5 +79,10 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 }
 
 fn main() {
-    rune::run(AppSpec::new("vsm-poc", (720.0, 520.0), State::default, view));
+    rune::run(AppSpec::new(
+        "vsm-poc",
+        (720.0, 520.0),
+        State::default,
+        view,
+    ));
 }
