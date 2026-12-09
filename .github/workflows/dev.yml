@@ -1,0 +1,22 @@
+name: dev
+
+on:
+  push:
+    tags: ["dev"]
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      mode: dev
+      tag: dev
+      ref: ${{ github.ref }}
+    secrets: inherit

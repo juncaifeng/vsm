@@ -1,0 +1,78 @@
+# vsm
+
+多账号运营工作台。C 端是操作员客户端；S 端持有平台账号的登录态与浏览器内核，所有对目标站点的操作都在 S 端发生。
+
+- **C 端**：`client/`，Rust + [Rune](https://github.com/anomalyco/rune)（GPU 渲染 UI）。
+- **S 端**：`crates/vsm-server`，Rust（axum + tokio），生产以 Docker 镜像部署。
+- **共享**：`crates/vsm-core`，两端共用的数据模型与协议定义。
+
+架构约定见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。一句话：**有副作用的动作只在 S 端发生；C 端读本地副本，只上行语义化意图。**
+
+## 仓库结构
+
+```
+Cargo.toml                      S 端 workspace（vsm-core + vsm-server）
+crates/vsm-core/                共享模型与协议
+crates/vsm-server/              S 端服务
+client/Cargo.toml               C 端 workspace，pin 了 Rune rev 与 [patch.crates-io]
+client/crates/vsm-client/       C 端工作台（Rune）
+Dockerfile                      S 端生产镜像（只构建 vsm-server）
+.github/workflows/              CI
+docs/ARCHITECTURE.md            架构约定
+```
+
+`client/` 是独立 workspace：Rune 还在预发布，S 端（尤其是生产镜像）不该被它的解析和编译牵连。
+
+## CI
+
+**所有检查与构建都在 GitHub Actions 上跑，本地不跑 fmt / clippy / test / build。**
+
+| 触发 | workflow | 结果 |
+|---|---|---|
+| push 到 `main`、PR | `ci.yml` | 只做检查：fmt / clippy / test（S 端 ubuntu，C 端 windows） |
+| push tag `v*` | `release.yml` | 正式 GitHub Release + 镜像 `:<tag>` 与 `:latest` |
+| 移动 tag `dev` | `dev.yml` | 覆盖 `dev` 预发布里的同名制品 + 镜像 `:dev` |
+
+### 制品
+
+| 名称 | 说明 |
+|---|---|
+| `vsm-client-windows-x86_64.exe` | C 端工作台（Windows） |
+| `vsm-server-windows-x86_64.exe` | S 端，本地测试用 |
+| `SHA256SUMS.txt` | 上面两个 exe 的校验和 |
+| `ghcr.io/<owner>/vsm-server:<tag>` | S 端生产镜像 |
+
+### 发版
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### 触发 dev 覆盖构建
+
+```sh
+git tag -f dev
+git push -f origin dev
+```
+
+`dev` 是移动 tag：每次强制推送都会重新构建，并覆盖 `dev` 预发布里的同名制品和 `:dev` 镜像。同一时刻只保留最新一次构建（`concurrency` 会取消旧的）。
+
+## 升级 Rune
+
+`client/Cargo.toml` pin 了 Rune 的 rev，并原样复制了它根 `Cargo.toml` 的 `[patch.crates-io]` 列表。升级时：
+
+1. `git show <新 rev>:Cargo.toml`，确认 `[patch.crates-io]` 的 crate 列表。
+2. 把 `client/Cargo.toml` 里所有 `rev` 和 crate 列表一起对齐。URL 与 rev 必须完全一致，否则 cargo 会跳过 patch，或者编译出两份 Rune。
+3. `cargo check`，确认没有 `Patch ... was not used` 警告。
+
+## 本地
+
+本地只做手动运行验证，不做检查和构建：
+
+```sh
+cargo run -p vsm-server                      # S 端，默认 127.0.0.1:8080
+cd client && cargo run -p vsm-client         # C 端窗口
+```
+
+S 端接口：`GET /healthz`、`GET /api/v1/accounts`、`POST /api/v1/intents`。

@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["crates/vsm-core", "crates/vsm-server"]
+# client 是独立 workspace：它依赖 Rune 并带 [patch.crates-io]，
+# 不让 S 端（尤其是生产镜像）的构建依赖 Rune 这个预发布库。
+exclude = ["client"]

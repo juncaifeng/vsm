@@ -1,0 +1,11 @@
+[package]
+name = "vsm-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "vsm 的 C 端工作台（Rune）"
+
+[dependencies]
+rune = { workspace = true }
+vsm-core = { workspace = true }

@@ -1,0 +1,15 @@
+[package]
+name = "vsm-server"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "vsm 的 S 端：数据中枢、内核池与任务队列"
+
+[dependencies]
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+vsm-core = { path = "../vsm-core" }

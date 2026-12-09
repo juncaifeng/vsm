@@ -1,0 +1,71 @@
+//! vsm-server：S 端数据中枢骨架。
+//!
+//! 现在只有健康检查、账号列表和意图接收；内核池、同步引擎、权限都还没接。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::extract::State;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Serialize;
+use tracing::info;
+use vsm_core::{Account, Intent, TaskAck, PROTOCOL_VERSION};
+
+#[derive(Clone, Default)]
+struct AppState {
+    next_task_id: Arc<AtomicU64>,
+}
+
+#[derive(Serialize)]
+struct Health {
+    status: &'static str,
+    version: &'static str,
+    protocol: u32,
+}
+
+async fn healthz() -> Json<Health> {
+    Json(Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        protocol: PROTOCOL_VERSION,
+    })
+}
+
+async fn list_accounts() -> Json<Vec<Account>> {
+    // 骨架：内核池和账号表还没接，先返回空列表。
+    Json(Vec::new())
+}
+
+async fn submit_intent(
+    State(state): State<AppState>,
+    Json(intent): Json<Intent>,
+) -> Json<TaskAck> {
+    // 骨架：真实实现要按 account_id 进队列，由该账号的内核串行执行。
+    let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed) + 1;
+    info!(%task_id, ?intent, "intent accepted");
+    Json(TaskAck {
+        task_id,
+        queued: true,
+    })
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt::init();
+
+    // 本地测试默认只听回环；Docker 镜像里用 VSM_BIND=0.0.0.0:8080 打开。
+    let bind = std::env::var("VSM_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+
+    let app = Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/v1/accounts", get(list_accounts))
+        .route("/api/v1/intents", post(submit_intent))
+        .with_state(AppState::default());
+
+    let listener = tokio::net::TcpListener::bind(&bind)
+        .await
+        .expect("failed to bind VSM_BIND");
+    info!(%bind, "vsm-server listening");
+    axum::serve(listener, app).await.expect("server error");
+}

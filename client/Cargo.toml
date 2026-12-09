@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/vsm-client"]
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+vsm-core = { path = "../crates/vsm-core" }
+
+# Rune 要求：依赖里的 [patch] 不会传给下游 workspace，所以必须把它根 Cargo.toml 的
+# [patch.crates-io] 列表原样搬到这里，且 git URL 与 rev 完全一致，否则 cargo 会跳过
+# patch 或者编译出两份 Rune。升级 rev 时先看 `git show <rev>:Cargo.toml` 再一起对齐。
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "0cf72d2b9ed42d9756548ba39baa972329d22c1a" }

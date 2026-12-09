@@ -1,0 +1,8 @@
+target
+client
+dist
+docs
+.git
+.github
+.mcp_screenshot
+*.md

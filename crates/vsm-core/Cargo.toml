@@ -1,0 +1,16 @@
+[package]
+name = "vsm-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "vsm 的 C/S 共享数据模型与协议定义"
+
+# 注意：这个 crate 会被 client workspace 以 path 依赖引用，
+# 所以这里不要用 workspace 继承（version.workspace 之类），保持自包含。
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
