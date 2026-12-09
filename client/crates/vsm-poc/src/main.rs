@@ -94,7 +94,7 @@ fn sort(s: &mut State, col: &str, dir: SortDir) {
     s.rows.sort_by(|a, b| dir.apply(by(a, b)));
 }
 
-fn thousands(n: usize) -> String {
+fn thousands(n: u64) -> String {
     let d = n.to_string();
     d.chars()
         .enumerate()
@@ -231,7 +231,7 @@ fn table_page(s: &State, k: &Kit) -> El {
 
     let stat = format!(
         "{} 行 · 选中 {}",
-        thousands(s.rows.len()),
+        thousands(s.rows.len() as u64),
         s.table.selected_len()
     );
     col()
