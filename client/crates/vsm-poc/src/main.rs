@@ -96,13 +96,15 @@ fn sort(s: &mut State, col: &str, dir: SortDir) {
 
 fn thousands(n: usize) -> String {
     let d = n.to_string();
-    d.chars().enumerate().fold(String::new(), |mut out, (i, ch)| {
-        if i > 0 && (d.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-        out
-    })
+    d.chars()
+        .enumerate()
+        .fold(String::new(), |mut out, (i, ch)| {
+            if i > 0 && (d.len() - i).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(ch);
+            out
+        })
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
@@ -130,7 +132,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 fn tab(k: &Kit, label: &'static str, page: Page, current: Page) -> El {
     let active = page == current;
     Button::new(label)
-        .variant(if active { ButtonVariant::Contrast } else { ButtonVariant::Ghost })
+        .variant(if active {
+            ButtonVariant::Contrast
+        } else {
+            ButtonVariant::Ghost
+        })
         .on_press(move |s: &mut State| s.page = page)
         .build(k)
 }
@@ -223,7 +229,11 @@ fn table_page(s: &State, k: &Kit) -> El {
     .grow(1.0)
     .min_h(0.0);
 
-    let stat = format!("{} 行 · 选中 {}", thousands(s.rows.len()), s.table.selected_len());
+    let stat = format!(
+        "{} 行 · 选中 {}",
+        thousands(s.rows.len()),
+        s.table.selected_len()
+    );
     col()
         .w_full()
         .grow(1.0)
@@ -271,16 +281,28 @@ fn video_page(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(10.0)
-        .child(text("视频经代理播放").font(type_::TITLE).color(k.c.text_base))
+        .child(
+            text("视频经代理播放")
+                .font(type_::TITLE)
+                .color(k.c.text_base),
+        )
         .child(text("VSM_POC_VIDEO 可换成代理地址").color(k.c.text_muted))
         .child(frame)
         .child(
-            Button::new(if s.clip.is_playing() { "暂停" } else { "播放" })
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| {
-                    if s.clip.is_playing() { s.clip.pause() } else { s.clip.play() }
-                })
-                .build(k),
+            Button::new(if s.clip.is_playing() {
+                "暂停"
+            } else {
+                "播放"
+            })
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| {
+                if s.clip.is_playing() {
+                    s.clip.pause()
+                } else {
+                    s.clip.play()
+                }
+            })
+            .build(k),
         )
         .child(text(status.as_str()).color(k.c.text_muted))
         .child(text(position.as_str()).color(k.c.text_muted))
