@@ -59,7 +59,9 @@ async fn main() {
     // 本地测试默认只听回环；Docker 镜像里用 VSM_BIND=0.0.0.0:8080 打开。
     let bind = std::env::var("VSM_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
 
-    let media_token = std::env::var("VSM_MEDIA_TOKEN").ok().filter(|s| !s.is_empty());
+    let media_token = std::env::var("VSM_MEDIA_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty());
     if media_token.is_none() {
         warn!("VSM_MEDIA_TOKEN 未设置，/api/v1/media 不校验 token，仅限本地验证");
     }
