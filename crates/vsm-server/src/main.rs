@@ -2,8 +2,8 @@
 //!
 //! 现在只有健康检查、账号列表和意图接收；内核池、同步引擎、权限都还没接。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::routing::{get, post};
@@ -37,10 +37,7 @@ async fn list_accounts() -> Json<Vec<Account>> {
     Json(Vec::new())
 }
 
-async fn submit_intent(
-    State(state): State<AppState>,
-    Json(intent): Json<Intent>,
-) -> Json<TaskAck> {
+async fn submit_intent(State(state): State<AppState>, Json(intent): Json<Intent>) -> Json<TaskAck> {
     // 骨架：真实实现要按 account_id 进队列，由该账号的内核串行执行。
     let task_id = state.next_task_id.fetch_add(1, Ordering::Relaxed) + 1;
     info!(%task_id, ?intent, "intent accepted");
