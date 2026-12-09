@@ -5,6 +5,8 @@ on:
 
 permissions:
   contents: write
+  # 最后一步要派发 ci（workflow dispatch 需要 actions: write）。
+  actions: write
 
 jobs:
   fmt:
