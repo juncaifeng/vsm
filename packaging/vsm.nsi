@@ -12,7 +12,6 @@ Name "VSM"
 OutFile "${ROOT}\dist\vsm-setup-windows-x86_64.exe"
 InstallDir "$LOCALAPPDATA\VSM"
 RequestExecutionLevel user
-SetShellVarContext current
 ShowInstDetails show
 Unicode true
 
@@ -22,6 +21,7 @@ Unicode true
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Section "Install"
+  SetShellVarContext current
   SetOutPath $INSTDIR
   File "${ROOT}\staging\vsm-server.exe"
   File "${ROOT}\staging\vsm-client.exe"
