@@ -163,7 +163,8 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
             last_frame_at = Some(now);
         }
 
-        let no_frames = last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
+        let no_frames =
+            last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
         if no_frames
             && now >= next_shot
             && let Ok(resp) = client.get(&shot_url).send()
@@ -346,7 +347,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
                 let x = (p.x / p.w) as f64 * s.shot_w as f64;
                 let y = (p.y / p.h) as f64 * s.shot_h as f64;
-                fire(s, "/browser/right_click", serde_json::json!({ "x": x, "y": y }));
+                fire(
+                    s,
+                    "/browser/right_click",
+                    serde_json::json!({ "x": x, "y": y }),
+                );
             })
             .on_wheel_handler(WheelHandler::new(
                 |s: &mut State, ev: WheelEvent, _tx: &mut Tx| -> bool {

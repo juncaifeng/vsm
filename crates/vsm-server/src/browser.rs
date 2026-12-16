@@ -29,7 +29,8 @@ use tracing::{info, warn};
 use crate::AppState;
 
 type ApiError = (StatusCode, String);
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 type WsSink = SplitSink<Ws, Message>;
 type WsReader = SplitStream<Ws>;
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
@@ -296,8 +297,7 @@ impl Kernel {
         let sink = Arc::new(tokio::sync::Mutex::new(sink));
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let frames = Arc::new(Mutex::new(FrameState::default()));
-        let reader_handle =
-            spawn_cdp_reader(reader, sink.clone(), pending.clone(), frames.clone());
+        let reader_handle = spawn_cdp_reader(reader, sink.clone(), pending.clone(), frames.clone());
         let mut kernel = Kernel {
             child,
             sink,
@@ -452,8 +452,11 @@ impl Kernel {
         let Some(entry_id) = entries[target as usize].get("id").and_then(Value::as_i64) else {
             return Err("no entry id".to_string());
         };
-        self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry_id }))
-            .await?;
+        self.call(
+            "Page.navigateToHistoryEntry",
+            json!({ "entryId": entry_id }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -516,7 +519,8 @@ impl Kernel {
     }
 
     async fn insert_text(&mut self, text: &str) -> Result<(), String> {
-        self.call("Input.insertText", json!({ "text": text })).await?;
+        self.call("Input.insertText", json!({ "text": text }))
+            .await?;
         Ok(())
     }
 
