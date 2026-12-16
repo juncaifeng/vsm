@@ -252,27 +252,28 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         let scale = (1240.0 / sw).min(1.0);
         let dw = sw * scale;
         let dh = sh * scale;
-        el()
-            .key("screen")
+        el().key("screen")
             .size(dw, dh)
             .radius(6.0)
             .pixels_fit(&s.pixels, SurfaceFit::Fit)
-            .on_any_press(|s: &mut State, btn: PointerButton, p: PointerEvent, _tx: &mut Tx| {
-                if btn != PointerButton::Primary
-                    || s.shot_w == 0
-                    || s.shot_h == 0
-                    || p.w <= 0.0
-                    || p.h <= 0.0
-                {
-                    return;
-                }
-                if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
-                    return;
-                }
-                let x = (p.x / p.w) as f64 * s.shot_w as f64;
-                let y = (p.y / p.h) as f64 * s.shot_h as f64;
-                fire(s, "/browser/click", serde_json::json!({ "x": x, "y": y }));
-            })
+            .on_any_press(
+                |s: &mut State, btn: PointerButton, p: PointerEvent, _tx: &mut Tx| {
+                    if btn != PointerButton::Primary
+                        || s.shot_w == 0
+                        || s.shot_h == 0
+                        || p.w <= 0.0
+                        || p.h <= 0.0
+                    {
+                        return;
+                    }
+                    if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
+                        return;
+                    }
+                    let x = (p.x / p.w) as f64 * s.shot_w as f64;
+                    let y = (p.y / p.h) as f64 * s.shot_h as f64;
+                    fire(s, "/browser/click", serde_json::json!({ "x": x, "y": y }));
+                },
+            )
     } else {
         col()
             .w_full()

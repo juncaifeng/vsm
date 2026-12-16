@@ -109,9 +109,15 @@ async fn main() {
             "/api/v1/accounts/{id}/browser/forward",
             post(browser::forward),
         )
-        .route("/api/v1/accounts/{id}/browser/reload", post(browser::reload))
+        .route(
+            "/api/v1/accounts/{id}/browser/reload",
+            post(browser::reload),
+        )
         .route("/api/v1/accounts/{id}/browser/click", post(browser::click))
-        .route("/api/v1/accounts/{id}/browser/type", post(browser::type_text))
+        .route(
+            "/api/v1/accounts/{id}/browser/type",
+            post(browser::type_text),
+        )
         .route("/api/v1/accounts/{id}/browser/key", post(browser::key))
         .route(
             "/api/v1/accounts/{id}/browser/evaluate",

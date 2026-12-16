@@ -21,7 +21,8 @@ use tracing::info;
 use crate::AppState;
 
 type ApiError = (StatusCode, String);
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub(crate) struct Kernel {
     child: Child,
@@ -243,8 +244,8 @@ impl Kernel {
                 .ok_or_else(|| "cdp websocket closed".to_string())?
                 .map_err(|e| format!("cdp recv: {e}"))?;
             if let Message::Text(text) = next {
-                let v: Value = serde_json::from_str(text.as_str())
-                    .map_err(|e| format!("cdp json: {e}"))?;
+                let v: Value =
+                    serde_json::from_str(text.as_str()).map_err(|e| format!("cdp json: {e}"))?;
                 if v.get("id").and_then(Value::as_u64) == Some(id) {
                     if let Some(err) = v.get("error") {
                         return Err(format!("cdp error: {err}"));
@@ -350,8 +351,11 @@ impl Kernel {
         let Some(entry_id) = entries[target as usize].get("id").and_then(Value::as_i64) else {
             return Err("no entry id".to_string());
         };
-        self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry_id }))
-            .await?;
+        self.call(
+            "Page.navigateToHistoryEntry",
+            json!({ "entryId": entry_id }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -380,7 +384,8 @@ impl Kernel {
     }
 
     async fn insert_text(&mut self, text: &str) -> Result<(), String> {
-        self.call("Input.insertText", json!({ "text": text })).await?;
+        self.call("Input.insertText", json!({ "text": text }))
+            .await?;
         Ok(())
     }
 
@@ -396,7 +401,11 @@ impl Kernel {
             "ArrowDown" => ("ArrowDown", 40, None),
             _ => return Err(format!("unsupported key: {key}")),
         };
-        let down_type = if text.is_some() { "keyDown" } else { "rawKeyDown" };
+        let down_type = if text.is_some() {
+            "keyDown"
+        } else {
+            "rawKeyDown"
+        };
         let mut down = json!({
             "type": down_type,
             "key": key,
