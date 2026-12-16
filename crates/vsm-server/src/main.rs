@@ -1,9 +1,11 @@
 //! vsm-server：S 端数据中枢骨架。
 //!
-//! 现在只有健康检查、账号列表、意图接收和媒体代理；内核池、同步引擎、权限都还没接。
+//! 现在有健康检查、默认账号、意图接收、媒体代理和中心化浏览器内核。
 
+mod browser;
 mod media;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -11,6 +13,7 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
+use tokio::sync::Mutex;
 use tracing::{info, warn};
 use vsm_core::{Account, Intent, TaskAck, PROTOCOL_VERSION};
 
@@ -20,6 +23,7 @@ pub(crate) struct AppState {
     pub(crate) http: reqwest::Client,
     pub(crate) media_token: Option<String>,
     pub(crate) media_allow: Vec<String>,
+    pub(crate) browsers: Arc<Mutex<HashMap<i64, browser::Kernel>>>,
 }
 
 #[derive(Serialize)]
@@ -38,8 +42,12 @@ async fn healthz() -> Json<Health> {
 }
 
 async fn list_accounts() -> Json<Vec<Account>> {
-    // 骨架：内核池和账号表还没接，先返回空列表。
-    Json(Vec::new())
+    // 骨架：账号表还没接，先给一个默认账号给浏览器内核用。
+    Json(vec![Account {
+        id: 1,
+        platform: "web".to_string(),
+        display_name: "默认账号".to_string(),
+    }])
 }
 
 async fn submit_intent(State(state): State<AppState>, Json(intent): Json<Intent>) -> Json<TaskAck> {
@@ -77,6 +85,7 @@ async fn main() {
         http: reqwest::Client::new(),
         media_token,
         media_allow,
+        browsers: Arc::new(Mutex::new(HashMap::new())),
     };
 
     let app = Router::new()
@@ -84,6 +93,30 @@ async fn main() {
         .route("/api/v1/accounts", get(list_accounts))
         .route("/api/v1/intents", post(submit_intent))
         .route("/api/v1/media", get(media::handle))
+        .route("/api/v1/accounts/{id}/browser/start", post(browser::start))
+        .route("/api/v1/accounts/{id}/browser/stop", post(browser::stop))
+        .route("/api/v1/accounts/{id}/browser/state", get(browser::state))
+        .route(
+            "/api/v1/accounts/{id}/browser/screenshot",
+            get(browser::screenshot),
+        )
+        .route(
+            "/api/v1/accounts/{id}/browser/navigate",
+            post(browser::navigate),
+        )
+        .route("/api/v1/accounts/{id}/browser/back", post(browser::back))
+        .route(
+            "/api/v1/accounts/{id}/browser/forward",
+            post(browser::forward),
+        )
+        .route("/api/v1/accounts/{id}/browser/reload", post(browser::reload))
+        .route("/api/v1/accounts/{id}/browser/click", post(browser::click))
+        .route("/api/v1/accounts/{id}/browser/type", post(browser::type_text))
+        .route("/api/v1/accounts/{id}/browser/key", post(browser::key))
+        .route(
+            "/api/v1/accounts/{id}/browser/evaluate",
+            post(browser::evaluate),
+        )
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(&bind)

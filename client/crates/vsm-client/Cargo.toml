@@ -7,5 +7,9 @@ publish = false
 description = "vsm 的 C 端工作台（Rune）"
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+reqwest = { version = "0.12", features = ["blocking", "json"] }
 rune = { workspace = true }
+rune-kit = { workspace = true }
+serde_json = "1"
 vsm-core = { workspace = true }

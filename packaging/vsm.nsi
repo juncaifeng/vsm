@@ -29,5 +29,5 @@ Section "Install"
   File "${ROOT}\staging\start-vsm.bat"
 
   ; Desktop shortcut: one click brings up both S side and C side.
-  CreateShortCut "$DESKTOP\VSM.lnk" "$INSTDIR\start-vsm.bat" "" "$INSTDIR\vsm-poc.exe" 0
+  CreateShortCut "$DESKTOP\VSM.lnk" "$INSTDIR\start-vsm.bat" "" "$INSTDIR\vsm-client.exe" 0
 SectionEnd

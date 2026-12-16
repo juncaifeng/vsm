@@ -109,10 +109,36 @@ $env:VSM_POC_VIDEO = "http://127.0.0.1:8080/api/v1/media?url=" + [uri]::EscapeDa
 - 默认装到 `%LOCALAPPDATA%\VSM`，不需要管理员权限。
 - 桌面生成 `VSM` 快捷方式，双击同时拉起 S 端和 C 端。
 - 启动脚本 `start-vsm.bat`：先起 `vsm-server.exe`（独立窗口看日志），等 `/healthz` 通过后再起前端。
-- 默认前端是验证台 `vsm-poc.exe`；要起正式客户端用 `start-vsm.bat vsm-client.exe`。
+- 默认前端是正式客户端 `vsm-client.exe`；要起验证台用 `start-vsm.bat vsm-poc.exe`。
 
 打包脚本：`packaging/vsm.nsi`（NSIS）、`packaging/start-vsm.bat`（启动器）。
 构建只在 GitHub Actions 上做（`build.yml` 的 `Build installer (NSIS)` 步骤）。
+## 中心化浏览器
+
+S 端为每个账号启动一个真实 Chromium（Chrome / Edge，首次调用时自动拉起），进程在 S 端；C 端只拿状态和截图，把点击、输入发回去。
+
+| 环境变量 | 说明 |
+|---|---|
+| `VSM_CHROME` | 指定浏览器可执行文件；缺省按常见路径找 Chrome / Edge |
+| `VSM_BROWSER_HEADED=1` | 有头启动（调试用）；默认 `--headless=new` |
+| `VSM_BROWSER_PROXY` | 传给内核的 `--proxy-server` |
+| `VSM_DATA_DIR` | 数据目录；账号 profile 在 `<data>/accounts/<id>/profile` |
+| `VSM_SERVER_URL` | C 端连的 S 端地址，默认 `http://127.0.0.1:8080` |
+
+接口（账号 1 为默认账号，第一次调用自动拉起内核）：
+
+```
+POST /api/v1/accounts/{id}/browser/start
+POST /api/v1/accounts/{id}/browser/stop
+GET  /api/v1/accounts/{id}/browser/state        # {running,url,title,ready,width,height}
+GET  /api/v1/accounts/{id}/browser/screenshot   # PNG
+POST /api/v1/accounts/{id}/browser/navigate     # {url}
+POST /api/v1/accounts/{id}/browser/back|forward|reload
+POST /api/v1/accounts/{id}/browser/click        # {x,y} 视口像素
+POST /api/v1/accounts/{id}/browser/type         # {text}
+POST /api/v1/accounts/{id}/browser/key          # {key} Enter/Tab/Escape/Backspace/Arrow*
+POST /api/v1/accounts/{id}/browser/evaluate     # {expression}
+```
 ## 本地
 
 本地只做手动运行验证，不做检查和构建：

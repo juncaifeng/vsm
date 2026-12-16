@@ -1,10 +1,10 @@
 @echo off
 setlocal
 rem Launch S side and C side together.
-rem Usage: start-vsm.bat [frontend-exe]   (default: vsm-poc.exe)
+rem Usage: start-vsm.bat [frontend-exe]   (default: vsm-client.exe)
 
 set "FRONT=%~1"
-if "%FRONT%"=="" set "FRONT=vsm-poc.exe"
+if "%FRONT%"=="" set "FRONT=vsm-client.exe"
 
 rem S side gets its own window so its log stays visible.
 start "vsm-server" "%~dp0vsm-server.exe"
