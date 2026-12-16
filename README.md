@@ -131,10 +131,13 @@ S 端为每个账号启动一个真实 Chromium（Chrome / Edge，首次调用�
 POST /api/v1/accounts/{id}/browser/start
 POST /api/v1/accounts/{id}/browser/stop
 GET  /api/v1/accounts/{id}/browser/state        # {running,url,title,ready,width,height}
-GET  /api/v1/accounts/{id}/browser/screenshot   # PNG
+GET  /api/v1/accounts/{id}/browser/screenshot   # 按需 PNG（Page.captureScreenshot）
+GET  /api/v1/accounts/{id}/browser/frame        # 最新 screencast JPEG（x-frame-seq，高频轮询）
 POST /api/v1/accounts/{id}/browser/navigate     # {url}
 POST /api/v1/accounts/{id}/browser/back|forward|reload
 POST /api/v1/accounts/{id}/browser/click        # {x,y} 视口像素
+POST /api/v1/accounts/{id}/browser/right_click  # {x,y} 右键
+POST /api/v1/accounts/{id}/browser/wheel        # {x,y,delta_x,delta_y} 滚轮
 POST /api/v1/accounts/{id}/browser/type         # {text}
 POST /api/v1/accounts/{id}/browser/key          # {key} Enter/Tab/Escape/Backspace/Arrow*
 POST /api/v1/accounts/{id}/browser/evaluate     # {expression}

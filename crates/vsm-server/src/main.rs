@@ -115,6 +115,15 @@ async fn main() {
         )
         .route("/api/v1/accounts/{id}/browser/click", post(browser::click))
         .route(
+            "/api/v1/accounts/{id}/browser/right_click",
+            post(browser::right_click),
+        )
+        .route("/api/v1/accounts/{id}/browser/wheel", post(browser::wheel))
+        .route(
+            "/api/v1/accounts/{id}/browser/frame",
+            get(browser::frame),
+        )
+        .route(
             "/api/v1/accounts/{id}/browser/type",
             post(browser::type_text),
         )

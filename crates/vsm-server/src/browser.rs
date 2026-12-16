@@ -1,9 +1,14 @@
 //! 中心化浏览器内核：每个账号一个真实 Chromium（Chrome / Edge），进程在 S 端。
 //!
-//! C 端不直连目标站点，只通过 HTTP 拿结构化状态和截图、回传语义化的动作。
+//! C 端不直连目标站点，只通过 HTTP 拿结构化状态和画面、回传语义化的动作。
+//!
+//! 画面有两条路：`frame` 是最新一帧 screencast JPEG（`Page.startScreencast` 由 Chrome 主动推，
+//! 用于流畅画面/视频）；`screenshot` 是按需 PNG（`Page.captureScreenshot`）。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -11,24 +16,38 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine as _;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::process::{Child, Command};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::AppState;
 
 type ApiError = (StatusCode, String);
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type WsSink = SplitSink<Ws, Message>;
+type WsReader = SplitStream<Ws>;
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+
+#[derive(Default)]
+struct FrameState {
+    seq: u64,
+    data: Vec<u8>,
+}
 
 pub(crate) struct Kernel {
     child: Child,
-    ws: Ws,
+    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    pending: Pending,
     next_id: u64,
     port: u16,
+    frames: Arc<Mutex<FrameState>>,
+    _reader: JoinHandle<()>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +69,20 @@ pub(crate) struct NavigateReq {
 pub(crate) struct ClickReq {
     x: f64,
     y: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RightClickReq {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct WheelReq {
+    x: f64,
+    y: f64,
+    delta_x: f64,
+    delta_y: f64,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +171,53 @@ fn free_port() -> Result<u16, String> {
     Ok(port)
 }
 
+/// CDP 读协程：把 `id` 响应交给等待的 `call`，把 `Page.screencastFrame` 存成最新帧并回 ack。
+fn spawn_cdp_reader(
+    mut reader: WsReader,
+    sink: Arc<tokio::sync::Mutex<WsSink>>,
+    pending: Pending,
+    frames: Arc<Mutex<FrameState>>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(msg) = reader.next().await {
+            let Ok(msg) = msg else { break };
+            let Message::Text(text) = msg else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else {
+                continue;
+            };
+            if let Some(id) = v.get("id").and_then(Value::as_u64) {
+                let Some(tx) = pending.lock().unwrap().remove(&id) else {
+                    continue;
+                };
+                let res = match v.get("error") {
+                    Some(err) => Err(format!("cdp error: {err}")),
+                    None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
+                };
+                let _ = tx.send(res);
+                continue;
+            }
+            if v.get("method").and_then(Value::as_str) == Some("Page.screencastFrame") {
+                let params = v.get("params").cloned().unwrap_or(Value::Null);
+                if let Some(data) = params.get("data").and_then(Value::as_str) {
+                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
+                        let mut f = frames.lock().unwrap();
+                        f.seq += 1;
+                        f.data = bytes;
+                    }
+                }
+                if let Some(session) = params.get("sessionId").and_then(Value::as_i64) {
+                    let ack = json!({
+                        "method": "Page.screencastFrameAck",
+                        "params": { "sessionId": session },
+                    });
+                    let mut s = sink.lock().await;
+                    let _ = s.send(Message::Text(ack.to_string())).await;
+                }
+            }
+        }
+    })
+}
+
 impl Kernel {
     async fn launch(http: &reqwest::Client, account_id: i64) -> Result<Kernel, String> {
         let exe = find_chromium().ok_or_else(|| {
@@ -212,14 +292,39 @@ impl Kernel {
                 return Err(format!("连接 CDP 失败: {e}"));
             }
         };
+        let (sink, reader) = ws.split();
+        let sink = Arc::new(tokio::sync::Mutex::new(sink));
+        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let frames = Arc::new(Mutex::new(FrameState::default()));
+        let reader_handle =
+            spawn_cdp_reader(reader, sink.clone(), pending.clone(), frames.clone());
         let mut kernel = Kernel {
             child,
-            ws,
+            sink,
+            pending,
             next_id: 1,
             port,
+            frames,
+            _reader: reader_handle,
         };
         kernel.call("Page.enable", json!({})).await?;
         kernel.call("Runtime.enable", json!({})).await?;
+        // 持续推帧（JPEG 质量 55，最大 1280x800）；失败不影响按需截图。
+        if let Err(e) = kernel
+            .call(
+                "Page.startScreencast",
+                json!({
+                    "format": "jpeg",
+                    "quality": 55,
+                    "maxWidth": 1280,
+                    "maxHeight": 800,
+                    "everyNthFrame": 1,
+                }),
+            )
+            .await
+        {
+            warn!(%e, "Page.startScreencast 失败，退回按需截图");
+        }
         info!(account_id, port, exe = %exe.display(), "browser kernel ready");
         Ok(kernel)
     }
@@ -227,37 +332,33 @@ impl Kernel {
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
         let msg = json!({ "id": id, "method": method, "params": params });
-        self.ws
-            .send(Message::Text(msg.to_string()))
-            .await
-            .map_err(|e| format!("cdp send: {e}"))?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                return Err(format!("cdp timeout: {method}"));
-            }
-            let next = tokio::time::timeout(left, self.ws.next())
-                .await
-                .map_err(|_| format!("cdp timeout: {method}"))?
-                .ok_or_else(|| "cdp websocket closed".to_string())?
-                .map_err(|e| format!("cdp recv: {e}"))?;
-            if let Message::Text(text) = next {
-                let v: Value =
-                    serde_json::from_str(text.as_str()).map_err(|e| format!("cdp json: {e}"))?;
-                if v.get("id").and_then(Value::as_u64) == Some(id) {
-                    if let Some(err) = v.get("error") {
-                        return Err(format!("cdp error: {err}"));
-                    }
-                    return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-                }
+        let send_res = {
+            let mut sink = self.sink.lock().await;
+            sink.send(Message::Text(msg.to_string())).await
+        };
+        if let Err(e) = send_res {
+            self.pending.lock().unwrap().remove(&id);
+            return Err(format!("cdp send: {e}"));
+        }
+        match tokio::time::timeout(Duration::from_secs(20), rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(format!("cdp closed: {method}")),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(format!("cdp timeout: {method}"))
             }
         }
     }
 
     async fn shutdown(&mut self) {
-        let _ = self.ws.close(None).await;
+        self._reader.abort();
+        {
+            let mut sink = self.sink.lock().await;
+            let _ = sink.close().await;
+        }
         let _ = self.child.kill().await;
     }
 
@@ -351,11 +452,8 @@ impl Kernel {
         let Some(entry_id) = entries[target as usize].get("id").and_then(Value::as_i64) else {
             return Err("no entry id".to_string());
         };
-        self.call(
-            "Page.navigateToHistoryEntry",
-            json!({ "entryId": entry_id }),
-        )
-        .await?;
+        self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry_id }))
+            .await?;
         Ok(())
     }
 
@@ -383,22 +481,60 @@ impl Kernel {
         Ok(())
     }
 
+    async fn right_click(&mut self, x: f64, y: f64) -> Result<(), String> {
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0 }),
+        )
+        .await?;
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mousePressed", "x": x, "y": y, "button": "right", "buttons": 2, "clickCount": 1 }),
+        )
+        .await?;
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseReleased", "x": x, "y": y, "button": "right", "buttons": 0, "clickCount": 1 }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn wheel(&mut self, x: f64, y: f64, delta_x: f64, delta_y: f64) -> Result<(), String> {
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mouseWheel",
+                "x": x,
+                "y": y,
+                "deltaX": delta_x,
+                "deltaY": delta_y,
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn insert_text(&mut self, text: &str) -> Result<(), String> {
-        self.call("Input.insertText", json!({ "text": text }))
-            .await?;
+        self.call("Input.insertText", json!({ "text": text })).await?;
         Ok(())
     }
 
     async fn press_key(&mut self, key: &str) -> Result<(), String> {
-        let (code, vk, text): (&str, i64, Option<&str>) = match key {
-            "Enter" => ("Enter", 13, Some("\r")),
-            "Tab" => ("Tab", 9, None),
-            "Escape" => ("Escape", 27, None),
-            "Backspace" => ("Backspace", 8, None),
-            "ArrowLeft" => ("ArrowLeft", 37, None),
-            "ArrowRight" => ("ArrowRight", 39, None),
-            "ArrowUp" => ("ArrowUp", 38, None),
-            "ArrowDown" => ("ArrowDown", 40, None),
+        let (key_name, code, vk, text): (&str, &str, i64, Option<&str>) = match key {
+            "Enter" => ("Enter", "Enter", 13, Some("\r")),
+            "Space" | " " => (" ", "Space", 32, Some(" ")),
+            "Tab" => ("Tab", "Tab", 9, None),
+            "Escape" => ("Escape", "Escape", 27, None),
+            "Backspace" => ("Backspace", "Backspace", 8, None),
+            "PageUp" => ("PageUp", "PageUp", 33, None),
+            "PageDown" => ("PageDown", "PageDown", 34, None),
+            "End" => ("End", "End", 35, None),
+            "Home" => ("Home", "Home", 36, None),
+            "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37, None),
+            "ArrowUp" => ("ArrowUp", "ArrowUp", 38, None),
+            "ArrowRight" => ("ArrowRight", "ArrowRight", 39, None),
+            "ArrowDown" => ("ArrowDown", "ArrowDown", 40, None),
             _ => return Err(format!("unsupported key: {key}")),
         };
         let down_type = if text.is_some() {
@@ -408,7 +544,7 @@ impl Kernel {
         };
         let mut down = json!({
             "type": down_type,
-            "key": key,
+            "key": key_name,
             "code": code,
             "windowsVirtualKeyCode": vk,
             "nativeVirtualKeyCode": vk,
@@ -421,7 +557,7 @@ impl Kernel {
             "Input.dispatchKeyEvent",
             json!({
                 "type": "keyUp",
-                "key": key,
+                "key": key_name,
                 "code": code,
                 "windowsVirtualKeyCode": vk,
                 "nativeVirtualKeyCode": vk,
@@ -474,6 +610,18 @@ async fn ensure_kernel(state: &AppState, account_id: i64) -> Result<u16, ApiErro
     Ok(port)
 }
 
+/// 锁定内核并执行一个操作：先确保内核在跑，再拿可变引用。
+macro_rules! with_kernel {
+    ($state:expr, $id:expr, $k:ident => $body:expr) => {{
+        ensure_kernel(&$state, $id).await?;
+        let mut map = $state.browsers.lock().await;
+        let $k = map
+            .get_mut(&$id)
+            .ok_or_else(|| internal("kernel missing".to_string()))?;
+        $body
+    }};
+}
+
 pub(crate) async fn start(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -506,16 +654,35 @@ pub(crate) async fn state(
     Ok(Json(st))
 }
 
-/// 锁定内核并执行一个操作：先确保内核在跑，再拿可变引用。
-macro_rules! with_kernel {
-    ($state:expr, $id:expr, $k:ident => $body:expr) => {{
-        ensure_kernel(&$state, $id).await?;
-        let mut map = $state.browsers.lock().await;
-        let $k = map
-            .get_mut(&$id)
-            .ok_or_else(|| internal("kernel missing".to_string()))?;
-        $body
-    }};
+pub(crate) async fn frame(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    ensure_kernel(&state, id).await?;
+    let map = state.browsers.lock().await;
+    let k = map
+        .get(&id)
+        .ok_or_else(|| internal("kernel missing".to_string()))?;
+    let (seq, data) = {
+        let f = k.frames.lock().unwrap();
+        (f.seq, f.data.clone())
+    };
+    if data.is_empty() {
+        return Err((StatusCode::NOT_FOUND, "no frame yet".to_string()));
+    }
+    let mut resp = (
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        data,
+    )
+        .into_response();
+    if let Ok(v) = header::HeaderValue::from_str(&seq.to_string()) {
+        resp.headers_mut()
+            .insert(header::HeaderName::from_static("x-frame-seq"), v);
+    }
+    Ok(resp)
 }
 
 pub(crate) async fn navigate(
@@ -585,6 +752,30 @@ pub(crate) async fn click(
 ) -> Result<Json<Value>, ApiError> {
     with_kernel!(state, id, k => {
         k.click(req.x, req.y).await.map_err(internal)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+}
+
+pub(crate) async fn right_click(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<RightClickReq>,
+) -> Result<Json<Value>, ApiError> {
+    with_kernel!(state, id, k => {
+        k.right_click(req.x, req.y).await.map_err(internal)?;
+        Ok(Json(json!({ "ok": true })))
+    })
+}
+
+pub(crate) async fn wheel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<WheelReq>,
+) -> Result<Json<Value>, ApiError> {
+    with_kernel!(state, id, k => {
+        k.wheel(req.x, req.y, req.delta_x, req.delta_y)
+            .await
+            .map_err(internal)?;
         Ok(Json(json!({ "ok": true })))
     })
 }

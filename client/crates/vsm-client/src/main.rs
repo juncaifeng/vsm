@@ -1,14 +1,14 @@
 //! vsm-client：C 端工作台。
 //!
-//! 中心化浏览器：S 端跑真实浏览器内核，这里只显示它给的状态和截图，
-//! 把点击、输入这类动作发回去。
+//! 中心化浏览器：S 端跑真实浏览器内核，这里只显示它给的状态和帧，
+//! 把点击、滚轮、右键、输入这类动作发回去。
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{
     App, AppSpec, Cx, El, Pixels, PointerButton, PointerEvent, SurfaceFit, TextEdit, Tx, Waker,
-    col, el, row, text,
+    WheelEvent, WheelHandler, col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 use vsm_core::PROTOCOL_VERSION;
@@ -25,6 +25,7 @@ struct Shared {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    fps: f64,
 }
 
 struct State {
@@ -42,6 +43,7 @@ struct State {
     shot_w: u32,
     shot_h: u32,
     has_shot: bool,
+    fps: f64,
 }
 
 fn initial() -> State {
@@ -62,6 +64,7 @@ fn initial() -> State {
         shot_w: 0,
         shot_h: 0,
         has_shot: false,
+        fps: 0.0,
     }
 }
 
@@ -71,7 +74,8 @@ fn setup(s: &mut State, waker: Waker) {
     std::thread::spawn(move || worker(base, shared, waker));
 }
 
-/// 后台线程：轮询 S 端的状态和截图，解码成 RGBA 后交给 poll 应用到 State。
+/// 后台线程：高频轮询 S 端最新帧（screencast JPEG），约 420ms 轮询一次页面状态；
+/// 没有 screencast 时退回按需截图。
 fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(2000))
@@ -81,58 +85,119 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
         Err(_) => reqwest::blocking::Client::new(),
     };
     let state_url = format!("{base}/api/v1/accounts/1/browser/state");
+    let frame_url = format!("{base}/api/v1/accounts/1/browser/frame");
     let shot_url = format!("{base}/api/v1/accounts/1/browser/screenshot");
+    let mut last_frame_seq: u64 = 0;
+    let mut last_frame_at: Option<Instant> = None;
+    let mut next_state = Instant::now();
+    let mut next_shot = Instant::now();
+    let mut fps_since = Instant::now();
+    let mut fps_count: u32 = 0;
+
     loop {
-        let mut connected = false;
-        let mut error = String::new();
-        let mut url = String::new();
-        let mut title = String::new();
-        let mut ready = String::new();
-        let mut shot: Option<(u32, u32, Vec<u8>)> = None;
+        let now = Instant::now();
+        let mut dirty = false;
 
-        match client
-            .get(&state_url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.json::<serde_json::Value>())
-        {
-            Ok(v) => {
-                connected = true;
-                url = v["url"].as_str().unwrap_or("").to_string();
-                title = v["title"].as_str().unwrap_or("").to_string();
-                ready = v["ready"].as_str().unwrap_or("").to_string();
+        if now >= next_state {
+            next_state = now + Duration::from_millis(420);
+            let mut connected = false;
+            let mut error = String::new();
+            let mut url = String::new();
+            let mut title = String::new();
+            let mut ready = String::new();
+            match client
+                .get(&state_url)
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.json::<serde_json::Value>())
+            {
+                Ok(v) => {
+                    connected = true;
+                    url = v["url"].as_str().unwrap_or("").to_string();
+                    title = v["title"].as_str().unwrap_or("").to_string();
+                    ready = v["ready"].as_str().unwrap_or("").to_string();
+                }
+                Err(e) => error = format!("S 端未连接：{e}"),
             }
-            Err(e) => error = format!("S 端未连接：{e}"),
-        }
-
-        if connected
-            && let Ok(resp) = client.get(&shot_url).send()
-            && resp.status().is_success()
-            && let Ok(bytes) = resp.bytes()
-            && let Ok(img) = image::load_from_memory(&bytes)
-        {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            shot = Some((w, h, rgba.into_raw()));
-        }
-
-        {
             let mut g = shared.lock().unwrap();
             g.connected = connected;
             g.error = error;
             g.url = url;
             g.title = title;
             g.ready = ready;
-            if let Some((w, h, raw)) = shot {
-                g.width = w;
-                g.height = h;
-                g.rgba = raw;
-                g.shot_seq += 1;
-            }
             g.seq += 1;
+            dirty = true;
         }
-        waker.as_ref()();
-        std::thread::sleep(Duration::from_millis(450));
+
+        let mut got_frame = false;
+        if let Ok(resp) = client.get(&frame_url).send()
+            && resp.status().is_success()
+        {
+            let seq = resp
+                .headers()
+                .get("x-frame-seq")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            if seq != 0 && seq != last_frame_seq {
+                last_frame_seq = seq;
+                got_frame = true;
+                if let Ok(bytes) = resp.bytes()
+                    && let Ok(img) = image::load_from_memory(&bytes)
+                {
+                    let rgba = img.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let raw = rgba.into_raw();
+                    let mut g = shared.lock().unwrap();
+                    g.width = w;
+                    g.height = h;
+                    g.rgba = raw;
+                    g.shot_seq += 1;
+                    g.seq += 1;
+                    fps_count += 1;
+                    dirty = true;
+                }
+            }
+        }
+        if got_frame {
+            last_frame_at = Some(now);
+        }
+
+        let no_frames = last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
+        if no_frames
+            && now >= next_shot
+            && let Ok(resp) = client.get(&shot_url).send()
+            && resp.status().is_success()
+            && let Ok(bytes) = resp.bytes()
+            && let Ok(img) = image::load_from_memory(&bytes)
+        {
+            next_shot = now + Duration::from_millis(450);
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let raw = rgba.into_raw();
+            let mut g = shared.lock().unwrap();
+            g.width = w;
+            g.height = h;
+            g.rgba = raw;
+            g.shot_seq += 1;
+            g.seq += 1;
+            dirty = true;
+        }
+
+        let elapsed = fps_since.elapsed().as_secs_f64();
+        if elapsed >= 1.0 {
+            let mut g = shared.lock().unwrap();
+            g.fps = fps_count as f64 / elapsed;
+            fps_count = 0;
+            fps_since = Instant::now();
+            g.seq += 1;
+            dirty = true;
+        }
+
+        if dirty {
+            waker.as_ref()();
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -149,6 +214,7 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut Tx) -> bool {
     s.page_url = g.url.clone();
     s.page_title = g.title.clone();
     s.ready = g.ready.clone();
+    s.fps = g.fps;
     if g.shot_seq != s.applied_shot {
         s.applied_shot = g.shot_seq;
         s.shot_w = g.width;
@@ -228,8 +294,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 
     let status_text = if s.connected {
         format!(
-            "{}  ·  {}  [{}]  ·  协议 v{PROTOCOL_VERSION}",
-            s.page_title, s.page_url, s.ready
+            "{}  ·  {}  [{}]  ·  {:.0} fps  ·  协议 v{PROTOCOL_VERSION}",
+            s.page_title, s.page_url, s.ready, s.fps
         )
     } else if s.error.is_empty() {
         "正在连接 S 端…".to_string()
@@ -271,12 +337,47 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                     fire(s, "/browser/click", serde_json::json!({ "x": x, "y": y }));
                 },
             )
+            .on_secondary_press_local(|s: &mut State, p: PointerEvent, _tx: &mut Tx| {
+                if s.shot_w == 0 || s.shot_h == 0 || p.w <= 0.0 || p.h <= 0.0 {
+                    return;
+                }
+                if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
+                    return;
+                }
+                let x = (p.x / p.w) as f64 * s.shot_w as f64;
+                let y = (p.y / p.h) as f64 * s.shot_h as f64;
+                fire(s, "/browser/right_click", serde_json::json!({ "x": x, "y": y }));
+            })
+            .on_wheel_handler(WheelHandler::new(
+                |s: &mut State, ev: WheelEvent, _tx: &mut Tx| -> bool {
+                    if s.shot_w == 0 || s.shot_h == 0 {
+                        return false;
+                    }
+                    let scale = (1240.0 / s.shot_w as f32).min(1.0);
+                    let dw = s.shot_w as f32 * scale;
+                    let dh = s.shot_h as f32 * scale;
+                    if ev.x < 0.0 || ev.y < 0.0 || ev.x > dw || ev.y > dh {
+                        return false;
+                    }
+                    fire(
+                        s,
+                        "/browser/wheel",
+                        serde_json::json!({
+                            "x": (ev.x / scale) as f64,
+                            "y": (ev.y / scale) as f64,
+                            "delta_x": -(ev.dx as f64),
+                            "delta_y": -(ev.dy as f64),
+                        }),
+                    );
+                    true
+                },
+            ))
     } else {
         col()
             .w_full()
             .h(420.0)
             .center()
-            .child(text("等待 S 端浏览器截图").color(k.c.text_muted))
+            .child(text("等待 S 端浏览器画面").color(k.c.text_muted))
     };
 
     col()
