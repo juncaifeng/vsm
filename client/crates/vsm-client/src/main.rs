@@ -105,18 +105,15 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
             Err(e) => error = format!("S 端未连接：{e}"),
         }
 
-        if connected {
-            if let Ok(resp) = client.get(&shot_url).send() {
-                if resp.status().is_success() {
-                    if let Ok(bytes) = resp.bytes() {
-                        if let Ok(img) = image::load_from_memory(&bytes) {
-                            let rgba = img.to_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            shot = Some((w, h, rgba.into_raw()));
-                        }
-                    }
-                }
-            }
+        if connected
+            && let Ok(resp) = client.get(&shot_url).send()
+            && resp.status().is_success()
+            && let Ok(bytes) = resp.bytes()
+            && let Ok(img) = image::load_from_memory(&bytes)
+        {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            shot = Some((w, h, rgba.into_raw()));
         }
 
         {

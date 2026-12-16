@@ -229,7 +229,7 @@ impl Kernel {
         self.next_id += 1;
         let msg = json!({ "id": id, "method": method, "params": params });
         self.ws
-            .send(Message::Text(msg.to_string().into()))
+            .send(Message::Text(msg.to_string()))
             .await
             .map_err(|e| format!("cdp send: {e}"))?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
