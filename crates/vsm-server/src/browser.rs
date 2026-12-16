@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -180,6 +181,7 @@ fn spawn_cdp_reader(
     frames: Arc<Mutex<FrameState>>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let ack_ids = AtomicU64::new(1_000_000_000);
         while let Some(msg) = reader.next().await {
             let Ok(msg) = msg else { break };
             let Message::Text(text) = msg else { continue };
@@ -208,6 +210,7 @@ fn spawn_cdp_reader(
                 }
                 if let Some(session) = params.get("sessionId").and_then(Value::as_i64) {
                     let ack = json!({
+                        "id": ack_ids.fetch_add(1, Ordering::Relaxed),
                         "method": "Page.screencastFrameAck",
                         "params": { "sessionId": session },
                     });
