@@ -24,6 +24,7 @@ pub(crate) struct AppState {
     pub(crate) media_token: Option<String>,
     pub(crate) media_allow: Vec<String>,
     pub(crate) browsers: Arc<Mutex<HashMap<i64, browser::Kernel>>>,
+    pub(crate) bookmarks: Arc<std::sync::Mutex<HashMap<i64, Vec<browser::Bookmark>>>>,
 }
 
 #[derive(Serialize)]
@@ -86,6 +87,7 @@ async fn main() {
         media_token,
         media_allow,
         browsers: Arc::new(Mutex::new(HashMap::new())),
+        bookmarks: Arc::new(std::sync::Mutex::new(browser::load_bookmarks())),
     };
 
     let app = Router::new()
@@ -128,6 +130,18 @@ async fn main() {
         .route(
             "/api/v1/accounts/{id}/browser/evaluate",
             post(browser::evaluate),
+        )
+        .route(
+            "/api/v1/accounts/{id}/browser/history",
+            get(browser::history),
+        )
+        .route(
+            "/api/v1/accounts/{id}/browser/bookmarks",
+            get(browser::bookmarks_list).post(browser::bookmark_add),
+        )
+        .route(
+            "/api/v1/accounts/{id}/browser/bookmarks/remove",
+            post(browser::bookmark_remove),
         )
         .with_state(state);
 

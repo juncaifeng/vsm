@@ -2,6 +2,7 @@
 //!
 //! 中心化浏览器：S 端跑真实浏览器内核，这里只显示它给的状态和帧，
 //! 把点击、滚轮、右键、输入这类动作发回去。
+//! 会话用 VSM_ACCOUNT_ID 区分：同一个 id 的多个 C 端共享同一份 S 端会话，不同 id 各看各。
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use vsm_core::PROTOCOL_VERSION;
 struct Shared {
     seq: u64,
     shot_seq: u64,
+    lists_seq: u64,
     connected: bool,
     error: String,
     url: String,
@@ -26,15 +28,19 @@ struct Shared {
     height: u32,
     rgba: Vec<u8>,
     fps: f64,
+    history: Vec<(String, String)>,
+    bookmarks: Vec<(String, String)>,
 }
 
 struct State {
     base: String,
+    account: String,
     url_input: TextEdit,
     pixels: Pixels,
     shared: Arc<Mutex<Shared>>,
     applied_seq: u64,
     applied_shot: u64,
+    applied_lists: u64,
     connected: bool,
     error: String,
     page_url: String,
@@ -44,18 +50,24 @@ struct State {
     shot_h: u32,
     has_shot: bool,
     fps: f64,
+    history: Vec<(String, String)>,
+    bookmarks: Vec<(String, String)>,
+    panel: u8,
 }
 
 fn initial() -> State {
     let base =
         std::env::var("VSM_SERVER_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+    let account = std::env::var("VSM_ACCOUNT_ID").unwrap_or_else(|_| "1".to_string());
     State {
         base,
+        account,
         url_input: TextEdit::default(),
         pixels: Pixels::new(),
         shared: Arc::new(Mutex::new(Shared::default())),
         applied_seq: 0,
         applied_shot: 0,
+        applied_lists: 0,
         connected: false,
         error: String::new(),
         page_url: String::new(),
@@ -65,18 +77,50 @@ fn initial() -> State {
         shot_h: 0,
         has_shot: false,
         fps: 0.0,
+        history: Vec::new(),
+        bookmarks: Vec::new(),
+        panel: 0,
     }
 }
 
 fn setup(s: &mut State, waker: Waker) {
     let shared = s.shared.clone();
     let base = s.base.clone();
-    std::thread::spawn(move || worker(base, shared, waker));
+    let account = s.account.clone();
+    std::thread::spawn(move || worker(base, account, shared, waker));
 }
 
-/// 后台线程：高频轮询 S 端最新帧（screencast JPEG），约 420ms 轮询一次页面状态；
-/// 没有 screencast 时退回按需截图。
-fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
+fn get_items(client: &reqwest::blocking::Client, url: &str) -> Vec<(String, String)> {
+    let Ok(resp) = client.get(url).send() else {
+        return Vec::new();
+    };
+    let Ok(resp) = resp.error_for_status() else {
+        return Vec::new();
+    };
+    let Ok(v) = resp.json::<serde_json::Value>() else {
+        return Vec::new();
+    };
+    v.as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|e| {
+                    (
+                        e.get("title")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        e.get("url")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn worker(base: String, account: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_millis(2000))
         .build()
@@ -84,9 +128,12 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
         Ok(c) => c,
         Err(_) => reqwest::blocking::Client::new(),
     };
-    let state_url = format!("{base}/api/v1/accounts/1/browser/state");
-    let frame_url = format!("{base}/api/v1/accounts/1/browser/frame");
-    let shot_url = format!("{base}/api/v1/accounts/1/browser/screenshot");
+    let prefix = format!("{base}/api/v1/accounts/{account}");
+    let state_url = format!("{prefix}/browser/state");
+    let frame_url = format!("{prefix}/browser/frame");
+    let shot_url = format!("{prefix}/browser/screenshot");
+    let history_url = format!("{prefix}/browser/history");
+    let bookmarks_url = format!("{prefix}/browser/bookmarks");
     let mut last_frame_seq: u64 = 0;
     let mut last_frame_at: Option<Instant> = None;
     let mut next_state = Instant::now();
@@ -119,12 +166,19 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
                 }
                 Err(e) => error = format!("S 端未连接：{e}"),
             }
+            let hist = get_items(&client, &history_url);
+            let bms = get_items(&client, &bookmarks_url);
             let mut g = shared.lock().unwrap();
             g.connected = connected;
             g.error = error;
             g.url = url;
             g.title = title;
             g.ready = ready;
+            if g.history != hist || g.bookmarks != bms {
+                g.history = hist;
+                g.bookmarks = bms;
+                g.lists_seq += 1;
+            }
             g.seq += 1;
             dirty = true;
         }
@@ -163,8 +217,7 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
             last_frame_at = Some(now);
         }
 
-        let no_frames =
-            last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
+        let no_frames = last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
         if no_frames
             && now >= next_shot
             && let Ok(resp) = client.get(&shot_url).send()
@@ -198,7 +251,7 @@ fn worker(base: String, shared: Arc<Mutex<Shared>>, waker: Waker) {
         if dirty {
             waker.as_ref()();
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
@@ -216,6 +269,11 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut Tx) -> bool {
     s.page_title = g.title.clone();
     s.ready = g.ready.clone();
     s.fps = g.fps;
+    if g.lists_seq != s.applied_lists {
+        s.applied_lists = g.lists_seq;
+        s.history = g.history.clone();
+        s.bookmarks = g.bookmarks.clone();
+    }
     if g.shot_seq != s.applied_shot {
         s.applied_shot = g.shot_seq;
         s.shot_w = g.width;
@@ -227,15 +285,16 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut Tx) -> bool {
     true
 }
 
-fn post(base: &str, path: &str, body: serde_json::Value) {
+fn post(base: &str, account: &str, path: &str, body: serde_json::Value) {
     let client = reqwest::blocking::Client::new();
-    let url = format!("{base}/api/v1/accounts/1{path}");
+    let url = format!("{base}/api/v1/accounts/{account}{path}");
     let _ = client.post(url).json(&body).send();
 }
 
 fn fire(s: &State, path: &'static str, body: serde_json::Value) {
     let base = s.base.clone();
-    std::thread::spawn(move || post(&base, path, body));
+    let account = s.account.clone();
+    std::thread::spawn(move || post(&base, &account, path, body));
 }
 
 fn normalize_url(raw: &str) -> String {
@@ -291,12 +350,32 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .variant(ButtonVariant::Contrast)
                 .on_press(|s: &mut State| open_url(s))
                 .build(&k),
+        )
+        .child(
+            Button::new("历史")
+                .on_press(|s: &mut State| s.panel = if s.panel == 1 { 0 } else { 1 })
+                .build(&k),
+        )
+        .child(
+            Button::new("书签")
+                .on_press(|s: &mut State| s.panel = if s.panel == 2 { 0 } else { 2 })
+                .build(&k),
+        )
+        .child(
+            Button::new("+收藏")
+                .on_press(|s: &mut State| {
+                    if !s.page_url.is_empty() {
+                        let body = serde_json::json!({ "url": s.page_url.clone(), "title": s.page_title.clone() });
+                        fire(s, "/browser/bookmarks", body);
+                    }
+                })
+                .build(&k),
         );
 
     let status_text = if s.connected {
         format!(
-            "{}  ·  {}  [{}]  ·  {:.0} fps  ·  协议 v{PROTOCOL_VERSION}",
-            s.page_title, s.page_url, s.ready, s.fps
+            "{}  ·  {}  [{}]  ·  {:.0} fps  ·  会话{}  ·  协议 v{PROTOCOL_VERSION}",
+            s.page_title, s.page_url, s.ready, s.fps, s.account
         )
     } else if s.error.is_empty() {
         "正在连接 S 端…".to_string()
@@ -309,6 +388,68 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         k.c.danger.fg
     };
     let status = text(status_text.as_str()).color(status_color);
+
+    let mut panel_col = col().w_full().gap(4.0);
+    if s.panel == 1 {
+        panel_col = panel_col.child(text("访问历史（点击跳转）").color(k.c.text_muted));
+        for (title, url) in s.history.iter().rev().take(12) {
+            let label = if title.is_empty() {
+                url.clone()
+            } else {
+                format!("{title} · {url}")
+            };
+            let u = url.clone();
+            panel_col = panel_col.child(
+                Button::new(label.as_str())
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| {
+                        fire(s, "/browser/navigate", serde_json::json!({ "url": u.clone() }))
+                    })
+                    .build(&k),
+            );
+        }
+        if s.history.is_empty() {
+            panel_col = panel_col.child(text("暂无历史记录").color(k.c.text_muted));
+        }
+    } else if s.panel == 2 {
+        panel_col = panel_col.child(text("书签（点击跳转）").color(k.c.text_muted));
+        for (title, url) in s.bookmarks.iter().take(12) {
+            let label = if title.is_empty() {
+                url.clone()
+            } else {
+                format!("{title} · {url}")
+            };
+            let u1 = url.clone();
+            let u2 = url.clone();
+            panel_col = panel_col.child(
+                row().gap(6.0).center_y()
+                    .child(
+                        Button::new(label.as_str())
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| {
+                                fire(s, "/browser/navigate", serde_json::json!({ "url": u1.clone() }))
+                            })
+                            .build(&k),
+                    )
+                    .child(
+                        Button::new("删除")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| {
+                                fire(
+                                    s,
+                                    "/browser/bookmarks/remove",
+                                    serde_json::json!({ "url": u2.clone() }),
+                                )
+                            })
+                            .build(&k),
+                    ),
+            );
+        }
+        if s.bookmarks.is_empty() {
+            panel_col = panel_col
+                .child(text("暂无书签，点「+收藏」把当前页存进来").color(k.c.text_muted));
+        }
+    }
 
     let content = if s.has_shot {
         let sw = s.shot_w as f32;
@@ -347,11 +488,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
                 let x = (p.x / p.w) as f64 * s.shot_w as f64;
                 let y = (p.y / p.h) as f64 * s.shot_h as f64;
-                fire(
-                    s,
-                    "/browser/right_click",
-                    serde_json::json!({ "x": x, "y": y }),
-                );
+                fire(s, "/browser/right_click", serde_json::json!({ "x": x, "y": y }));
             })
             .on_wheel_handler(WheelHandler::new(
                 |s: &mut State, ev: WheelEvent, _tx: &mut Tx| -> bool {
@@ -385,7 +522,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             .child(text("等待 S 端浏览器画面").color(k.c.text_muted))
     };
 
-    col()
+    let mut root = col()
         .w_full()
         .h_full()
         .fill(k.c.page)
@@ -393,8 +530,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .gap(8.0)
         .child(url_input)
         .child(toolbar)
-        .child(status)
-        .child(content)
+        .child(status);
+    if s.panel != 0 {
+        root = root.child(panel_col);
+    }
+    root.child(content)
 }
 
 fn main() {

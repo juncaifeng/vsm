@@ -124,6 +124,8 @@ S 端为每个账号启动一个真实 Chromium（Chrome / Edge，首次调用�
 | `VSM_BROWSER_PROXY` | 传给内核的 `--proxy-server` |
 | `VSM_DATA_DIR` | 数据目录；账号 profile 在 `<data>/accounts/<id>/profile` |
 | `VSM_SERVER_URL` | C 端连的 S 端地址，默认 `http://127.0.0.1:8080` |
+| `VSM_ACCOUNT_ID` | C 端用的会话 id，默认 `1`；同 id 的多个 C 端共享同一 S 端会话（同状态同画面，都能操作），不同 id 各看各 |
+| `VSM_SCREENCAST_QUALITY` | screencast JPEG 质量，默认 80（视口固定 1240x700，C 端 1:1 显示） |
 
 接口（账号 1 为默认账号，第一次调用自动拉起内核）：
 
@@ -141,6 +143,10 @@ POST /api/v1/accounts/{id}/browser/wheel        # {x,y,delta_x,delta_y} 滚轮
 POST /api/v1/accounts/{id}/browser/type         # {text}
 POST /api/v1/accounts/{id}/browser/key          # {key} Enter/Tab/Escape/Backspace/Arrow*
 POST /api/v1/accounts/{id}/browser/evaluate     # {expression}
+GET  /api/v1/accounts/{id}/browser/history      # 访问历史（Page.getNavigationHistory）
+GET  /api/v1/accounts/{id}/browser/bookmarks    # 书签列表
+POST /api/v1/accounts/{id}/browser/bookmarks    # {url,title} 加书签（去重，落盘 bookmarks.json）
+POST /api/v1/accounts/{id}/browser/bookmarks/remove  # {url} 删书签
 ```
 ## 本地
 

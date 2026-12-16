@@ -112,7 +112,7 @@ fn internal(e: String) -> ApiError {
     (StatusCode::INTERNAL_SERVER_ERROR, e)
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("VSM_DATA_DIR") {
         if !d.trim().is_empty() {
             return PathBuf::from(d);
@@ -312,15 +312,30 @@ impl Kernel {
         };
         kernel.call("Page.enable", json!({})).await?;
         kernel.call("Runtime.enable", json!({})).await?;
-        // 持续推帧（JPEG 质量 55，最大 1280x800）；失败不影响按需截图。
+        // 固定视口 1240x700，C 端按 1:1 显示不缩放，文字更清晰。
+        if let Err(e) = kernel
+            .call(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": 1240, "height": 700, "deviceScaleFactor": 1, "mobile": false }),
+            )
+            .await
+        {
+            warn!(%e, "setDeviceMetricsOverride 失败");
+        }
+        let quality: u32 = std::env::var("VSM_SCREENCAST_QUALITY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|q: &u32| (10..=100).contains(q))
+            .unwrap_or(80);
+        // 持续推帧（JPEG）；失败不影响按需截图。
         if let Err(e) = kernel
             .call(
                 "Page.startScreencast",
                 json!({
                     "format": "jpeg",
-                    "quality": 55,
-                    "maxWidth": 1280,
-                    "maxHeight": 800,
+                    "quality": quality,
+                    "maxWidth": 1240,
+                    "maxHeight": 700,
                     "everyNthFrame": 1,
                 }),
             )
@@ -820,4 +835,130 @@ pub(crate) async fn evaluate(
         let value = k.evaluate(&req.expression).await.map_err(internal)?;
         Ok(Json(json!({ "value": value })))
     })
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Bookmark {
+    url: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BookmarkReq {
+    url: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct HistoryEntry {
+    url: String,
+    title: String,
+    current: bool,
+}
+
+pub(crate) fn load_bookmarks() -> HashMap<i64, Vec<Bookmark>> {
+    match std::fs::read_to_string(data_dir().join("bookmarks.json")) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
+        Err(_) => HashMap::new(),
+    }
+}
+
+pub(crate) fn save_bookmarks(state: &AppState) {
+    let data = match state.bookmarks.lock() {
+        Ok(m) => serde_json::to_string(&*m).unwrap_or_default(),
+        Err(_) => return,
+    };
+    if data.is_empty() {
+        return;
+    }
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("bookmarks.json"), data);
+}
+
+pub(crate) async fn history(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<HistoryEntry>>, ApiError> {
+    with_kernel!(state, id, k => {
+        let v = k
+            .call("Page.getNavigationHistory", json!({}))
+            .await
+            .map_err(internal)?;
+        let idx = v.get("currentIndex").and_then(Value::as_i64).unwrap_or(-1);
+        let entries = v
+            .get("entries")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .enumerate()
+                    .map(|(i, e)| HistoryEntry {
+                        url: e.get("url").and_then(Value::as_str).unwrap_or("").to_string(),
+                        title: e.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                        current: i as i64 == idx,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Ok(Json(entries))
+    })
+}
+
+pub(crate) async fn bookmarks_list(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Json<Vec<Bookmark>> {
+    let list = state
+        .bookmarks
+        .lock()
+        .map(|m| m.get(&id).cloned().unwrap_or_default())
+        .unwrap_or_default();
+    Json(list)
+}
+
+pub(crate) async fn bookmark_add(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<BookmarkReq>,
+) -> Json<Vec<Bookmark>> {
+    let url = req.url.trim().to_string();
+    let mut list = Vec::new();
+    if !url.is_empty() {
+        {
+            if let Ok(mut m) = state.bookmarks.lock() {
+                let v = m.entry(id).or_default();
+                if let Some(b) = v.iter_mut().find(|b| b.url == url) {
+                    b.title = req.title.clone();
+                } else {
+                    v.push(Bookmark {
+                        url: url.clone(),
+                        title: req.title.clone(),
+                    });
+                }
+                list = v.clone();
+            }
+        }
+        save_bookmarks(&state);
+    }
+    Json(list)
+}
+
+pub(crate) async fn bookmark_remove(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<BookmarkReq>,
+) -> Json<Vec<Bookmark>> {
+    let url = req.url.trim().to_string();
+    let mut list = Vec::new();
+    {
+        if let Ok(mut m) = state.bookmarks.lock() {
+            if let Some(v) = m.get_mut(&id) {
+                v.retain(|b| b.url != url);
+                list = v.clone();
+            }
+        }
+    }
+    save_bookmarks(&state);
+    Json(list)
 }
