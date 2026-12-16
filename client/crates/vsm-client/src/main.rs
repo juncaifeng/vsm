@@ -217,7 +217,8 @@ fn worker(base: String, account: String, shared: Arc<Mutex<Shared>>, waker: Wake
             last_frame_at = Some(now);
         }
 
-        let no_frames = last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
+        let no_frames =
+            last_frame_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2));
         if no_frames
             && now >= next_shot
             && let Ok(resp) = client.get(&shot_url).send()
@@ -403,7 +404,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 Button::new(label.as_str())
                     .variant(ButtonVariant::Ghost)
                     .on_press(move |s: &mut State| {
-                        fire(s, "/browser/navigate", serde_json::json!({ "url": u.clone() }))
+                        fire(
+                            s,
+                            "/browser/navigate",
+                            serde_json::json!({ "url": u.clone() }),
+                        )
                     })
                     .build(&k),
             );
@@ -422,12 +427,18 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             let u1 = url.clone();
             let u2 = url.clone();
             panel_col = panel_col.child(
-                row().gap(6.0).center_y()
+                row()
+                    .gap(6.0)
+                    .center_y()
                     .child(
                         Button::new(label.as_str())
                             .variant(ButtonVariant::Ghost)
                             .on_press(move |s: &mut State| {
-                                fire(s, "/browser/navigate", serde_json::json!({ "url": u1.clone() }))
+                                fire(
+                                    s,
+                                    "/browser/navigate",
+                                    serde_json::json!({ "url": u1.clone() }),
+                                )
                             })
                             .build(&k),
                     )
@@ -446,8 +457,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             );
         }
         if s.bookmarks.is_empty() {
-            panel_col = panel_col
-                .child(text("暂无书签，点「+收藏」把当前页存进来").color(k.c.text_muted));
+            panel_col =
+                panel_col.child(text("暂无书签，点「+收藏」把当前页存进来").color(k.c.text_muted));
         }
     }
 
@@ -488,7 +499,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 }
                 let x = (p.x / p.w) as f64 * s.shot_w as f64;
                 let y = (p.y / p.h) as f64 * s.shot_h as f64;
-                fire(s, "/browser/right_click", serde_json::json!({ "x": x, "y": y }));
+                fire(
+                    s,
+                    "/browser/right_click",
+                    serde_json::json!({ "x": x, "y": y }),
+                );
             })
             .on_wheel_handler(WheelHandler::new(
                 |s: &mut State, ev: WheelEvent, _tx: &mut Tx| -> bool {
